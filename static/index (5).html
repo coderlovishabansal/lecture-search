@@ -1,0 +1,202 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lecture Search</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef0ff;--card:#fff;--ink:#1d1b3a;--line:#d5d8f5;--main:#5b4bdb;--soft:#e7e4ff}
+@media(prefers-color-scheme:dark){:root{--bg:#12111f;--card:#1d1b31;--ink:#eeedfb;--line:#35325a;--main:#7c6cf5;--soft:#2b2850}}
+*{box-sizing:border-box}
+body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;max-width:760px;margin:auto;padding:24px 16px;background:var(--bg);color:var(--ink)}
+h1{margin:0 0 20px;padding:24px;border-radius:16px;color:#fff;background:linear-gradient(120deg,#5b4bdb,#c2418f)}
+h1::after{content:"Find any topic in your classes and jump to that moment";display:block;font-size:1rem;font-weight:400}
+h2{font-size:1.15rem;margin:20px 0 8px;color:var(--main)}
+form{display:flex;flex-wrap:wrap;gap:10px;background:var(--card);padding:18px;border-radius:14px;border:1px solid var(--line);margin-bottom:16px}
+[hidden]{display:none!important}
+input,select,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);max-width:100%}
+input:not([type=checkbox]):not([type=date]){flex:1 1 200px}
+button{background:var(--main);border-color:var(--main);color:#fff;cursor:pointer}
+button:hover{filter:brightness(1.12)}
+:focus-visible{outline:3px solid #c2418f;outline-offset:2px}
+#q{width:100%;margin-bottom:8px}
+ul{list-style:none;padding:0}
+#history li{margin:8px 0}
+#history button{width:100%;text-align:left;background:var(--card);color:var(--ink);border-color:var(--line)}
+#tasks p,#transcript p,#summary li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0}
+#summary li{border-left:5px solid var(--main)}
+#summary:not(:empty)::before{content:"Summary";font-weight:700;color:var(--main)}
+#transcript:not(:empty)::before{content:"Transcript";font-weight:700;color:var(--main)}
+#tasks p input{margin-top:8px}
+#transcript button,#tasks p button{padding:3px 10px;background:var(--soft);border-color:var(--soft);color:var(--ink)}
+#status{font-weight:600}
+#error{color:#d6336c}
+video{width:100%}
+#transcript p.now{border-color:var(--main);background:var(--soft)}
+#notes p{background:var(--card);border:1px solid var(--line);border-left:5px solid #c2418f;border-radius:12px;padding:10px 14px}
+</style>
+<h1>Lecture Search</h1>
+<form id="login">
+<input name="name" placeholder="Name" required>
+<input name="password" type="password" placeholder="Password (8+ characters)" minlength="8" required>
+<button value="login">Log in</button> <button value="signup">Sign up</button>
+</form>
+<div id="app" hidden>
+<form id="f">
+<input name="title" placeholder="Subject and topic (e.g. DBMS: Normalization)" required>
+<input name="day" type="date" required>
+<select name="language"><option value="">Detect language</option><option value="en">English</option><option value="hi">Hindi / Hinglish</option></select>
+<input name="link" type="url" placeholder="Paste lecture link (https://…)" required>
+<button>Add lecture</button>
+</form>
+<input id="q" placeholder="Search a topic in all your lectures"> <button id="hist" aria-expanded="false">History</button> <button id="txt">Download transcript</button> <button id="srt">Download subtitles</button> <button id="copy">Copy transcript</button>
+<ul id="history" hidden></ul>
+<p id="status"></p><video id="player" controls hidden></video>
+<p><input id="find" placeholder="Search inside this lecture"> <select id="speed" aria-label="Playback speed"><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select> <span id="count"></span></p>
+<div id="notes"></div>
+<ul id="summary"></ul><div id="tasks"></div><div id="transcript"></div>
+</div>
+<p id="error" role="alert"></p>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
+const play = t => { $("player").currentTime = t; $("player").play(); };
+const save = (id, body) => fetch("/api/tasks/" + id, {method:"PATCH",
+  headers:{"Content-Type":"application/json","X-Token":token}, body:JSON.stringify(body)});
+const stamp = s => Math.floor(s/60) + ":" + String(Math.floor(s%60)).padStart(2,"0");
+const jump = t => el("button", {textContent: stamp(t), onclick: () => play(t)});
+
+let token = "";
+async function api(url, options = {}) {
+  const res = await fetch(url, {...options, headers:{"X-Token":token}});
+  $("error").textContent = res.ok ? "" : ((await res.clone().json().catch(() => ({}))).detail || "Request failed");
+  if (typeof $("error").textContent !== "string" || $("error").textContent === "[object Object]") $("error").textContent = "Check your input.";
+  if (!res.ok) throw new Error(res.status);
+  return res;
+}
+const get = async url => (await api(url)).json();
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  const res = await api("/api/" + e.submitter.value, {method:"POST", body:new FormData(e.target)});
+  token = (await res.json()).token;
+  $("login").hidden = true; $("app").hidden = false; history_();
+};
+async function history_(){
+  const list = await get("/api/meetings?q=" + encodeURIComponent($("q").value));
+  $("history").replaceChildren(...list.map(m => {
+    const li = el("li", {});
+    li.append(el("button", {textContent:m.title + " (" + m.day + ", " + m.status + ")", onclick:() => { showHistory(false); show(m.id); }}));
+    return li;
+  }));
+}
+const showHistory = open => {
+  $("history").hidden = !open;
+  $("hist").textContent = open ? "Hide history" : "History";
+  $("hist").setAttribute("aria-expanded", open);
+};
+$("hist").onclick = () => { const open = $("history").hidden; showHistory(open); if (open) history_(); };
+$("q").oninput = () => { showHistory(!!$("q").value); history_(); };
+$("f").onsubmit = async e => {
+  e.preventDefault();
+  const res = await api("/api/meetings/upload", {method:"POST", body:new FormData(e.target)});
+  const {id} = await res.json(); history_(); show(id);
+};
+function row(t, canPlay){
+  const p = el("p", {});
+  const done = el("input", {type:"checkbox", checked:!!t.done, ariaLabel:"Done"});
+  const owner = el("input", {value:t.owner || "", placeholder:"Owner"});
+  const due = el("input", {type:"date", value:t.due || ""});
+  done.onchange = () => save(t.id, {done:done.checked});
+  owner.onchange = () => save(t.id, {owner:owner.value});
+  due.onchange = () => save(t.id, {due:due.value || null});
+  p.append(done, " " + t.text, el("br", {}), owner, " ", due);
+  if (canPlay) p.append(" ", jump(t.start));
+  return p;
+}
+let current;
+async function show(id){
+  current = id; lines = []; $("notes").replaceChildren(); $("find").value = ""; $("count").textContent = ""; $("error").textContent = "";
+  $("summary").replaceChildren(); $("transcript").replaceChildren();
+  const m = await get("/api/meetings/" + id);
+  if (current !== id) return;
+  $("status").textContent = m.status === "processing" ? "Transcribing. This can take a few minutes."
+    : m.status === "failed" ? "Transcription failed. Check the server terminal." : m.title;
+  if (m.status === "processing") return setTimeout(() => current === id && show(id), 3000);
+  $("player").src = "/audio/" + m.file; $("player").hidden = false;
+  $("summary").replaceChildren(...m.summary.map(s => el("li", {textContent:s})));
+  lines = m.transcript;
+  $("transcript").replaceChildren(...m.transcript.map(s => {
+    const p = el("p", {}); p.append(jump(s.start), " " + s.text + " ", el("button", {textContent:"Save", onclick:() => addNote(s)})); return p;
+  }));
+  $("find").value = $("q").value; $("find").oninput();
+  drawNotes();
+  $("player").dataset.resume = store("pos") || 0;
+}
+let lines = [];
+$("txt").onclick = () => {
+  if (!lines.length) return $("error").textContent = "Open a transcribed lecture first.";
+  const text = lines.map(l => "[" + stamp(l.start) + "] " + l.text).join("\n");
+  el("a", {href:URL.createObjectURL(new Blob([text], {type:"text/plain"})), download:"transcript.txt"}).click();
+};
+
+const rows = () => [...$("transcript").children];
+$("find").oninput = () => {
+  const word = $("find").value.trim().toLowerCase();
+  let n = 0;
+  rows().forEach((row, i) => {
+    const hit = !word || lines[i].text.toLowerCase().includes(word);
+    row.hidden = !hit;
+    if (hit) n++;
+  });
+  $("count").textContent = word ? n + " matching lines" : "";
+};
+$("speed").onchange = () => $("player").playbackRate = Number($("speed").value);
+$("player").onloadedmetadata = () => {
+  $("speed").onchange();
+  $("player").currentTime = Number($("player").dataset.resume) || 0;
+};
+$("player").ontimeupdate = () => {
+  if (lines.length && $("player").currentTime > 1) store("pos", $("player").currentTime);
+  const now = lines.findLastIndex(l => l.start <= $("player").currentTime);
+  rows().forEach((row, i) => row.classList.toggle("now", i === now));
+};
+const srtTime = t => new Date(Math.round(t * 1000)).toISOString().slice(11, 23).replace(".", ",");
+$("srt").onclick = () => {
+  if (!lines.length) return $("error").textContent = "Open a transcribed lecture first.";
+  const text = lines.map((l, i) => (i + 1) + "\n" + srtTime(l.start) + " --> " +
+    srtTime(lines[i + 1] ? lines[i + 1].start : l.start + 4) + "\n" + l.text + "\n").join("\n");
+  el("a", {href:URL.createObjectURL(new Blob([text], {type:"text/plain"})), download:"subtitles.srt"}).click();
+};
+$("copy").onclick = async () => {
+  if (!lines.length) return $("error").textContent = "Open a transcribed lecture first.";
+  await navigator.clipboard.writeText(lines.map(l => l.text).join("\n"));
+  $("copy").textContent = "Copied";
+  setTimeout(() => $("copy").textContent = "Copy transcript", 1500);
+};
+
+function store(kind, value) {
+  const key = kind + ":" + $("login").elements.namedItem("name").value + ":" + current;
+  try {
+    if (value === undefined) return JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch { return null; }
+}
+function addNote(line) {
+  const note = prompt("Your note for this moment", line.text);
+  if (note === null) return;
+  store("notes", [...(store("notes") || []), {start:line.start, note}].sort((a, b) => a.start - b.start));
+  drawNotes();
+}
+function drawNotes() {
+  const notes = store("notes") || [];
+  if (!notes.length) return $("notes").replaceChildren();
+  const download = el("button", {textContent:"Download my notes", onclick:() => {
+    const text = notes.map(n => "[" + stamp(n.start) + "] " + n.note).join("\n");
+    el("a", {href:URL.createObjectURL(new Blob([text], {type:"text/plain"})), download:"notes.txt"}).click();
+  }});
+  $("notes").replaceChildren(el("h2", {textContent:"Saved moments"}), ...notes.map((n, i) => {
+    const p = el("p", {});
+    p.append(jump(n.start), " " + n.note + " ", el("button", {textContent:"Remove", onclick:() => {
+      store("notes", notes.filter((_, j) => j !== i)); drawNotes();
+    }}));
+    return p;
+  }), download);
+}
+</script></html>
