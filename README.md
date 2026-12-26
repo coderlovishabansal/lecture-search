@@ -159,3 +159,18 @@ GitHub: [@coderlovishabansal](https://github.com/coderlovishabansal)
 ---
 
 ⭐ If you find this project useful, consider giving the repository a star!
+---
+
+## 📸 Application Screenshots
+
+### 1. Lecture Search Dashboard
+
+Users can add lecture recordings, select languages, search across lectures, and access their lecture history.
+
+![Lecture Search Dashboard](screenshots/dashboard.jpeg)
+
+### 2. Transcript and Summary
+
+View generated summaries and timestamped transcripts. Search within lectures and navigate to specific moments.
+
+![Transcript and Summary](screenshots/transcript-summary.jpeg)
